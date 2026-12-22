@@ -515,17 +515,45 @@ type ProviderAccessibilityResult struct {
 	PointerPreparation    string                     `json:"-"`
 }
 
+type ProviderInputRelease struct {
+	Path              string   `json:"path"`
+	Scope             string   `json:"scope"`
+	AllReleased       bool     `json:"all_released"`
+	ActionsCompleted  int      `json:"actions_completed"`
+	ActionsRequested  int      `json:"actions_requested"`
+	ActionTypes       []string `json:"action_types"`
+	UnreleasedButtons []string `json:"unreleased_buttons"`
+	UnreleasedKeys    []string `json:"unreleased_keys"`
+}
+
+type ProviderContinuation struct {
+	State            string `json:"state"`
+	RetrySameRequest bool   `json:"retry_same_request"`
+}
+
+type ProviderObservationDiagnostics struct {
+	SettleBudgetMS      int    `json:"settle_budget_ms"`
+	Attempts            int    `json:"attempts"`
+	LayoutChangeRetries int    `json:"layout_change_retries"`
+	ElapsedMS           int    `json:"elapsed_ms"`
+	LastErrorCode       string `json:"last_error_code,omitempty"`
+}
+
 type ProviderDesktopResult struct {
-	ActionEvidence   *ProviderActionEvidence `json:"action_evidence,omitempty"`
-	OK               bool                    `json:"ok"`
-	Text             string                  `json:"text,omitempty"`
-	Error            string                  `json:"error,omitempty"`
-	Notes            []string                `json:"notes,omitempty"`
-	Snapshot         *ProviderSnapshot       `json:"snapshot,omitempty"`
-	GUIResult        ProviderGUIResult       `json:"gui_result,omitempty"`
-	ValidationErrors []map[string]any        `json:"validation_errors,omitempty"`
-	Failure          *ProviderFailure        `json:"failure,omitempty"`
-	Mutation         *ProviderMutationFacts  `json:"mutation,omitempty"`
+	ActionEvidence         *ProviderActionEvidence         `json:"action_evidence,omitempty"`
+	OK                     bool                            `json:"ok"`
+	Text                   string                          `json:"text,omitempty"`
+	Error                  string                          `json:"error,omitempty"`
+	Notes                  []string                        `json:"notes,omitempty"`
+	Snapshot               *ProviderSnapshot               `json:"snapshot,omitempty"`
+	GUIResult              ProviderGUIResult               `json:"gui_result,omitempty"`
+	ValidationErrors       []map[string]any                `json:"validation_errors,omitempty"`
+	Failure                *ProviderFailure                `json:"failure,omitempty"`
+	Mutation               *ProviderMutationFacts          `json:"mutation,omitempty"`
+	ControlSchemaVersion   int                             `json:"control_schema_version,omitempty"`
+	InputRelease           *ProviderInputRelease           `json:"input_release,omitempty"`
+	Continuation           *ProviderContinuation           `json:"continuation,omitempty"`
+	ObservationDiagnostics *ProviderObservationDiagnostics `json:"observation_diagnostics,omitempty"`
 }
 
 type ProviderWindowResult struct {
