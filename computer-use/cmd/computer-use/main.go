@@ -12,6 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
+	"strconv"
+	"time"
 
 	"github.com/microsoft/Hybrid-Computer-Use/computer-use/internal/contract"
 	"github.com/microsoft/Hybrid-Computer-Use/computer-use/internal/core"
@@ -25,6 +28,24 @@ import (
 var version = "dev"
 
 func main() {
+	// A stdio reader may be blocked inside a tool when its host exits.
+	// Only opt-in direct children follow the original parent, never a PID lookup.
+	if runtime.GOOS == "darwin" && len(os.Args) > 1 && os.Args[1] == "mcp" {
+		if raw := os.Getenv("COMPUTER_USE_MACOS_OWNER_PID"); raw != "" {
+			owner, err := strconv.Atoi(raw)
+			if err != nil || owner <= 1 || os.Getppid() != owner {
+				fmt.Fprintln(os.Stderr, "invalid macOS MCP owner")
+				os.Exit(1)
+			}
+			go func() {
+				for os.Getppid() == owner {
+					time.Sleep(100 * time.Millisecond)
+				}
+				// Closing the private socket also trips the native provider guard.
+				os.Exit(1)
+			}()
+		}
+	}
 	contract.ServerVersion = version
 	err := transport.RunCLI(os.Args[1:], os.Stdout)
 	core.ShutdownPlatformRuntime()

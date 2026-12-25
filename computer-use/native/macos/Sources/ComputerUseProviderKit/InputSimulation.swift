@@ -142,10 +142,8 @@ enum InputSimulation {
             throw ComputerUseError.message("Failed to create HID event source.")
         }
 
-        for _ in 0..<max(clickCount, 1) {
-            try postMouseEvent(type: .mouseMoved, source: source, point: point, button: button.cgButton, clickState: clickCount)
-            try postMouseEvent(type: button.downEvent, source: source, point: point, button: button.cgButton, clickState: clickCount)
-            try postMouseEvent(type: button.upEvent, source: source, point: point, button: button.cgButton, clickState: clickCount)
+        try postClicks(source: source, point: point, button: button, count: clickCount) { event in
+            event.post(tap: .cghidEventTap)
         }
     }
 
@@ -154,10 +152,8 @@ enum InputSimulation {
             throw ComputerUseError.message("Failed to create app-post event source.")
         }
 
-        for _ in 0..<max(clickCount, 1) {
-            try postMouseEventToPid(type: .mouseMoved, source: source, point: point, button: button.cgButton, clickState: clickCount, pid: pid)
-            try postMouseEventToPid(type: button.downEvent, source: source, point: point, button: button.cgButton, clickState: clickCount, pid: pid)
-            try postMouseEventToPid(type: button.upEvent, source: source, point: point, button: button.cgButton, clickState: clickCount, pid: pid)
+        try postClicks(source: source, point: point, button: button, count: clickCount) { event in
+            event.postToPid(pid)
         }
     }
 
@@ -300,6 +296,7 @@ enum InputSimulation {
         pasteboard: NSPasteboard,
         consumptionDelay: TimeInterval = 0,
         awaitConsumption: (() throws -> Void)? = nil,
+        capture: (NSPasteboard, Int) throws -> PasteboardSnapshot = PasteboardSnapshot.capture,
         performPaste: () throws -> Void
     ) throws {
         guard !text.isEmpty else {
@@ -311,10 +308,13 @@ enum InputSimulation {
             pasteboardLock.unlock()
         }
 
-        let snapshot = try PasteboardSnapshot.capture(
-            from: pasteboard,
-            attempts: pasteboardCaptureAttempts
-        )
+        let snapshot: PasteboardSnapshot
+        do {
+            snapshot = try capture(pasteboard, pasteboardCaptureAttempts)
+        } catch {
+            // Only this read-only stage precedes both clipboard writes and input.
+            throw PasteboardCaptureFailure(underlying: error)
+        }
         pasteboard.clearContents()
         let clearedChangeCount = pasteboard.changeCount
         guard pasteboard.setString(text, forType: .string) else {
@@ -416,43 +416,50 @@ enum InputSimulation {
         }
     }
 
-    private static func pressKey(
+    static func pressKey(
         _ specification: String,
+        makeEvent: (CGKeyCode, Bool) -> CGEvent? = {
+            CGEvent(keyboardEventSource: nil, virtualKey: $0, keyDown: $1)
+        },
         post: (CGEvent) -> Void
     ) throws {
         let parsed = try KeyPressParser.parse(specification)
+        // Posting is nonthrowing. Allocate the entire chord, including every
+        // release, before handing a single event to either delivery route.
+        var events: [CGEvent] = []
         var activeFlags: CGEventFlags = []
 
         for modifier in parsed.modifiers {
-            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: modifier.keyCode, keyDown: true) else {
+            guard let event = makeEvent(modifier.keyCode, true) else {
                 throw ComputerUseError.message("Failed to create modifier key down event.")
             }
 
             activeFlags.insert(modifier.flag)
             event.flags = activeFlags
-            post(event)
+            events.append(event)
         }
 
-        guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: parsed.keyCode, keyDown: true),
-              let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: parsed.keyCode, keyDown: false) else {
+        guard let keyDown = makeEvent(parsed.keyCode, true),
+              let keyUp = makeEvent(parsed.keyCode, false) else {
             throw ComputerUseError.message("Failed to create key event.")
         }
 
         keyDown.flags = activeFlags
         keyUp.flags = activeFlags
-        post(keyDown)
-        post(keyUp)
+        events.append(keyDown)
+        events.append(keyUp)
 
         for modifier in parsed.modifiers.reversed() {
-            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: modifier.keyCode, keyDown: false) else {
+            guard let event = makeEvent(modifier.keyCode, false) else {
                 throw ComputerUseError.message("Failed to create modifier key up event.")
             }
 
-            event.flags = activeFlags
-            post(event)
             activeFlags.remove(modifier.flag)
+            event.flags = activeFlags
+            events.append(event)
         }
 
+        events.forEach(post)
         Thread.sleep(forTimeInterval: 0.1)
     }
 
@@ -475,14 +482,24 @@ enum InputSimulation {
         Thread.sleep(forTimeInterval: delay)
     }
 
-    private static func postMouseEventToPid(type: CGEventType, source: CGEventSource, point: CGPoint, button: CGMouseButton, clickState: Int, pid: pid_t) throws {
-        guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else {
-            throw ComputerUseError.message("Failed to create mouse event \(type.rawValue).")
+    private static func postClicks(
+        source: CGEventSource, point: CGPoint, button: MouseButtonKind,
+        count: Int, post: (CGEvent) -> Void
+    ) throws {
+        for _ in 0..<max(count, 1) {
+            let events = try [CGEventType.mouseMoved, button.downEvent, button.upEvent].map { type in
+                guard let event = CGEvent(mouseEventSource: source, mouseType: type,
+                                          mouseCursorPosition: point, mouseButton: button.cgButton) else {
+                    throw ComputerUseError.message("Failed to create mouse event \(type.rawValue).")
+                }
+                event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
+                return event
+            }
+            for event in events {
+                post(event)
+                Thread.sleep(forTimeInterval: 0.03)
+            }
         }
-
-        event.setIntegerValueField(.mouseEventClickState, value: Int64(clickState))
-        event.postToPid(pid)
-        Thread.sleep(forTimeInterval: 0.03)
     }
 
     private static func raiseAppWindowViaAccessibility(pid: pid_t) -> Bool {
@@ -641,6 +658,11 @@ struct InputDeliveryError:
     }
 }
 
+struct PasteboardCaptureFailure: LocalizedError {
+    let underlying: Error
+    var errorDescription: String? { underlying.localizedDescription }
+}
+
 struct PasteboardDataSnapshot: Equatable {
     let type: String
     let data: Data
@@ -664,7 +686,11 @@ struct PasteboardSnapshot: Equatable {
             var itemSnapshots: [PasteboardItemSnapshot] = []
             var captureError: String?
 
-            for item in pasteboard.pasteboardItems ?? [] {
+            let items = pasteboard.pasteboardItems
+            if items == nil && !(pasteboard.types ?? []).isEmpty {
+                captureError = "Pasteboard items could not be materialized."
+            }
+            for item in items ?? [] {
                 var values: [PasteboardDataSnapshot] = []
                 for type in item.types {
                     guard let data = item.data(forType: type) else {

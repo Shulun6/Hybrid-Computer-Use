@@ -103,6 +103,37 @@ public final class ProviderLineTransport {
         }
     }
 
+    // LaunchServices is the provider's parent. The private socket identifies
+    // its actual owner even if the runtime thread is stuck in an application.
+    static func disconnected(_ fd: Int32) -> Bool {
+        var item = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        let status = Darwin.poll(&item, 1, 0)
+        if status < 0 { return errno != EINTR }
+        return item.revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0
+    }
+
+    public var ownerConnected: Bool { !Self.disconnected(inputDescriptor) }
+
+    public func watchOwner() throws -> DispatchSourceTimer {
+        let fd = Darwin.dup(inputDescriptor)
+        guard fd >= 0 else {
+            throw ProviderLineTransportError.socketFailure(operation: "dup", errno: errno)
+        }
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(100))
+        timer.setCancelHandler { Darwin.close(fd) }
+        timer.setEventHandler {
+            if Self.disconnected(fd) {
+                // Allow a bounded interval for paired releases and clipboard
+                // restoration. Never claim successful cleanup on this path.
+                Thread.sleep(forTimeInterval: 1.5)
+                Darwin._exit(EXIT_FAILURE)
+            }
+        }
+        timer.resume()
+        return timer
+    }
+
     public func readLine() throws -> String? {
         while true {
             if let newline = pending.firstIndex(of: 0x0a) {

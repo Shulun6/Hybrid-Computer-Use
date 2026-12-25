@@ -229,3 +229,23 @@ func pasteFailureRestoresClipboardAndReportsPossibleInput() throws {
 }
 
 }
+
+@Test
+func failedSnapshotLeavesClipboardAndInputUntouched() throws {
+    let board = seededPasteboard()
+    defer { board.releaseGlobally() }
+    let original = board.changeCount
+    var pasted = false
+    let failure = ComputerUseError.message("format unavailable")
+    do {
+        try InputSimulation.withTemporaryPasteboardText("new", pasteboard: board,
+            capture: { _, _ in throw failure }) { pasted = true }
+        Issue.record("Expected a failed capture")
+    } catch {
+        #expect(guiPasteboardRejectedBeforeInput(error, type: "type", index: 0, emitted: false))
+        #expect(!guiPasteboardRejectedBeforeInput(error, type: "type", index: 1, emitted: true))
+        #expect(!guiPasteboardRejectedBeforeInput(failure, type: "type", index: 0, emitted: false))
+    }
+    #expect(board.changeCount == original)
+    #expect(!pasted)
+}

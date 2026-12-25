@@ -128,3 +128,30 @@ func guiAddsProcessingBarrierFromPointerActivationToKeyboardInput() {
         )
     )
 }
+
+@Test
+func keyAllocationFailureCannotStrandModifiers() {
+    for failedIndex in 0..<6 {
+        var created = 0
+        var posted = 0
+        #expect(throws: Error.self) {
+            try InputSimulation.pressKey("CMD+SHIFT+A", makeEvent: { key, down in
+                defer { created += 1 }
+                guard created != failedIndex else { return nil }
+                return CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
+            }, post: { _ in posted += 1 })
+        }
+        #expect(created == failedIndex + 1)
+        #expect(posted == 0)
+    }
+}
+
+@Test
+func chordPostsBalancedKeysAndReleasesFlags() throws {
+    var events: [CGEvent] = []
+    try InputSimulation.pressKey("CMD+SHIFT+A") { events.append($0) }
+    #expect(events.map(\.type) == [.flagsChanged, .flagsChanged, .keyDown, .keyUp, .flagsChanged, .flagsChanged])
+    let keys = events.map { $0.getIntegerValueField(.keyboardEventKeycode) }
+    #expect(Array(keys.prefix(3)) == Array(keys.suffix(3).reversed()))
+    #expect(events.last?.flags == [])
+}

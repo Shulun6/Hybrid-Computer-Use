@@ -15,7 +15,11 @@ func AXUIElementGetWindow(
 public final class ComputerUseRuntimeBridge: @unchecked Sendable {
     let service = ComputerUseService()
 
-    public init() {}
+    let ownerConnected: () -> Bool
+
+    public init(ownerConnected: @escaping () -> Bool = { true }) {
+        self.ownerConnected = ownerConnected
+    }
 
     public func execute(_ operation: [String: Any]) async -> [String: Any] {
         let tool = string(operation["tool"])

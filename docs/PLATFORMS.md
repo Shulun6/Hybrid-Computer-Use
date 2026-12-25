@@ -80,6 +80,20 @@ CoreGraphics checks. An old TCC database grant cannot override a runtime denial.
 After replacing a signed bundle, grant access to the current provider and restart
 it before checking permissions again.
 
+A host that directly spawns the macOS stdio server can set
+`COMPUTER_USE_MACOS_OWNER_PID` to its own PID. The server checks its parent at
+startup and exits on reparenting. The LaunchServices provider watches its own
+socket independently and exits after a short cleanup grace period if the
+connection is lost while an operation is blocked. Exit alone does not confirm
+input release or the effect of a request.
+
+GUI typing snapshots all pasteboard formats before changing the clipboard.
+A first-action snapshot failure reports `runtime_error` with the versioned
+`pasteboard_snapshot_unavailable` failure and `rejected_before_input` proof.
+A later failure cannot make that claim for the batch. Keyboard chords allocate
+their release events before posting. A failed click release gets one cleanup
+attempt without repeating a press or running the rest of the sequence.
+
 The provider uses a private local socket and retains native object identity
 within its process generation. A reset invalidates that continuity. Do not
 reuse refs from an earlier MCP session or retry an uncertain mutation blindly.

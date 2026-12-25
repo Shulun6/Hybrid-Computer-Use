@@ -451,6 +451,7 @@ func prepareGUIEvidence(result ToolCallResult) ToolCallResult {
 	if version, ok := IntEvidence(full["control_schema_version"]); ok && version > 0 {
 		public["control_schema_version"] = version
 		for _, key := range []string{
+			"rejected_before_input",
 			"failure_phase",
 			"failure_code",
 			"underlying_failure_code",
@@ -602,6 +603,23 @@ func (s *Service) invalidateAccessibilitySnapshots() {
 	s.seenAccessibilityEpoch = s.accessibilityEpoch
 }
 
+// A failed observation must not turn absent wire fields into proof of no input.
+func guiRejectedBeforeInput(r ProviderDesktopResult, g ProviderGUIResult) bool {
+	f := r.Failure
+	if r.OK || r.ControlSchemaVersion != 2 || f == nil || !f.FactsComplete ||
+		f.Code != "pasteboard_snapshot_unavailable" || f.Phase != "precondition" ||
+		ProviderMutationCanInvalidate(r.Mutation) || r.InputRelease != nil || r.Continuation != nil ||
+		g.Dispatched == nil || *g.Dispatched != 0 || g.InputActionsDispatched == nil || *g.InputActionsDispatched != 0 {
+		return false
+	}
+	for _, fact := range []*bool{g.InputEventsEmitted, g.PartialInputPossible, g.DesktopStateMutated, g.MutationUnknown, g.EffectUnknown} {
+		if fact == nil || *fact {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) guiResponse(response ProviderDesktopResult) (result ToolCallResult) {
 	defer func() {
 		if response.ActionEvidence != nil {
@@ -613,6 +631,20 @@ func (s *Service) guiResponse(response ProviderDesktopResult) (result ToolCallRe
 	}()
 	guiResult := response.GUIResult
 	mergeProviderMutationIntoGUIResult(&guiResult, response.Mutation)
+	if guiRejectedBeforeInput(response, guiResult) {
+		// Preserve the same proof with or without a usable error screenshot.
+		defer func() {
+			out := result.StructuredContent
+			out["control_schema_version"] = 2
+			out["rejected_before_input"] = true
+			out["failure_code"] = response.Failure.Code
+			out["failure_phase"] = response.Failure.Phase
+			out["input_events_emitted"] = false
+			out["partial_input_possible"] = false
+			out["mutation_unknown"] = false
+			out["effect_unknown"] = false
+		}()
+	}
 	// GUI input can change any application without passing through the accessibility
 	// track. Once the runtime confirms event emission, every cached tree and expect
 	// baseline is stale, including responses that later report a partial failure.

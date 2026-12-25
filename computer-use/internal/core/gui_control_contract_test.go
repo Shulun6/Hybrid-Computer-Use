@@ -10,7 +10,7 @@ import (
 func boolPtr(v bool) *bool { return &v }
 func intPtr(v int) *int    { return &v }
 
-func TestGUIObservationFailureSerializesV2ControlContractWithoutStrippingFalse(t *testing.T) {
+func TestGUIObservationFailureSerializesControlContractWithoutStrippingFalse(t *testing.T) {
 	service := NewService()
 	response := ProviderDesktopResult{
 		OK:    false,
@@ -112,5 +112,47 @@ func TestGUIObservationFailureSerializesV2ControlContractWithoutStrippingFalse(t
 	diag, ok := parsed["observation_diagnostics"].(map[string]any)
 	if !ok || diag["attempts"] != float64(4) || diag["last_error_code"] != "desktop_capture_layout_changed" {
 		t.Fatalf("unexpected observation_diagnostics: %#v", parsed["observation_diagnostics"])
+	}
+}
+
+func TestGUIPasteboardRejectionRequiresCompleteZeroInputEvidence(t *testing.T) {
+	response := ProviderDesktopResult{
+		Error: "pasteboard unavailable", ControlSchemaVersion: 2,
+		Failure: &ProviderFailure{Code: "pasteboard_snapshot_unavailable", Phase: "precondition", FactsComplete: true},
+		GUIResult: ProviderGUIResult{
+			Dispatched: intPtr(0), InputActionsDispatched: intPtr(0),
+			InputEventsEmitted: boolPtr(false), PartialInputPossible: boolPtr(false),
+			DesktopStateMutated: boolPtr(false), MutationUnknown: boolPtr(false), EffectUnknown: boolPtr(false),
+		},
+	}
+	for _, screen := range []*AppSnapshot{nil, {
+		ScreenshotPNGBase64: testPNGBase64(t, 10, 10), Width: 10, Height: 10, CoordinateSpace: "screen_image_px",
+	}} {
+		response.Snapshot = screen
+		for _, tc := range []struct {
+			change func(*ProviderGUIResult)
+			want   bool
+		}{
+			{func(*ProviderGUIResult) {}, true},
+			{func(g *ProviderGUIResult) { g.InputEventsEmitted = nil }, false},
+			{func(g *ProviderGUIResult) { g.InputActionsDispatched = intPtr(1) }, false},
+			{func(g *ProviderGUIResult) { g.PartialInputPossible = boolPtr(true) }, false},
+		} {
+			r := response
+			tc.change(&r.GUIResult)
+			result := withGUIRequested(NewService().guiResponse(r), []any{map[string]any{"type": "type"}})
+			out := FinalizeForModel(contract.PublicToolGUI, result, false)
+			var facts map[string]any
+			if err := json.Unmarshal([]byte(out.Content[0].Text), &facts); err != nil {
+				t.Fatal(err)
+			}
+			if (facts["rejected_before_input"] == true) != tc.want || !out.IsError {
+				t.Fatalf("wrong rejection evidence: %v", facts)
+			}
+			if tc.want && (facts["code"] != "runtime_error" || facts["failure_phase"] != "precondition" ||
+				facts["input_emitted"] != false || facts["partial_input_possible"] != false || facts["completed"] != float64(0)) {
+				t.Fatalf("lost rejection facts: %v", facts)
+			}
+		}
 	}
 }

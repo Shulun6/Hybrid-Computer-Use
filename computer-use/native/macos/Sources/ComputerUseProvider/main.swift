@@ -9,7 +9,10 @@ struct ComputerUseProviderMain {
             let transport = try ProviderLineTransport(
                 arguments: CommandLine.arguments
             )
-            let server = ProviderServer(transport: transport)
+            let watchdog = try transport.watchOwner()
+            defer { watchdog.cancel() }
+            let bridge = ComputerUseRuntimeBridge(ownerConnected: { transport.ownerConnected })
+            let server = ProviderServer(transport: transport, bridge: bridge)
             await server.run()
             Darwin._exit(EXIT_SUCCESS)
         } catch {

@@ -103,6 +103,9 @@ extension ComputerUseRuntimeBridge {
                 }
             }
             do {
+                guard ownerConnected() else {
+                    throw ComputerUseError.message("GUI owner disconnected.")
+                }
                 try executeGUIAction(
                     action,
                     deliveredBounds: deliveredBounds,
@@ -116,6 +119,9 @@ extension ComputerUseRuntimeBridge {
                         .inputEventsEmitted
                     ?? false
                 let anyInputEmitted = emitted || currentActionEmitted
+                let rejected = guiPasteboardRejectedBeforeInput(
+                    error, type: type, index: index, emitted: anyInputEmitted
+                )
                 var snapshot: [String: Any]?
                 var providerResetRequired = requiresProviderReset(error)
                 do {
@@ -127,15 +133,18 @@ extension ComputerUseRuntimeBridge {
                 var failure = guiExecutionFailure(
                     error: "GUI action \(index) (\(type)) failed: \(message)",
                     text: "GUI stopped at the first action error. Earlier actions, if any, are reflected in the attached full-desktop screenshot.",
-                    code: "gui_action_failed",
+                    code: rejected ? "pasteboard_snapshot_unavailable" : "gui_action_failed",
                     phase: anyInputEmitted ? "execution" : "precondition",
                     failedActionIndex: index,
                     inputActionsDispatched: inputActionsDispatched,
                     inputEventsEmitted: anyInputEmitted,
-                    partialInputPossible: true,
-                    mutationUnknown: true,
+                    partialInputPossible: !rejected,
+                    mutationUnknown: !rejected,
                     snapshot: snapshot
                 )
+                if rejected && !providerResetRequired {
+                    failure["control_schema_version"] = 2
+                }
                 if providerResetRequired {
                     failure["providerResetRequired"] = true
                 }
@@ -256,4 +265,10 @@ func guiFinalObservationResult(
             }
             return failure
         }
+}
+
+func guiPasteboardRejectedBeforeInput(
+    _ error: Error, type: String, index: Int, emitted: Bool
+) -> Bool {
+    type == "type" && index == 0 && !emitted && error is PasteboardCaptureFailure
 }

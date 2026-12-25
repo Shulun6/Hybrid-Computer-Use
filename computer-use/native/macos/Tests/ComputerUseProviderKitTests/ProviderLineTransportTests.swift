@@ -70,3 +70,17 @@ func newlineTransportDoesNotRequireEOF() throws {
             == "{\"ok\":true}\n"
     )
 }
+
+@Test
+func ownerWatchDoesNotConsumeRequestsAndDetectsDisconnect() throws {
+    var pair: [Int32] = [-1, -1]
+    try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+    defer { close(pair[0]) }
+    #expect(!ProviderLineTransport.disconnected(pair[0]))
+    var byte: UInt8 = 42
+    #expect(write(pair[1], &byte, 1) == 1)
+    #expect(!ProviderLineTransport.disconnected(pair[0]))
+    #expect(read(pair[0], &byte, 1) == 1)
+    close(pair[1])
+    #expect(ProviderLineTransport.disconnected(pair[0]))
+}

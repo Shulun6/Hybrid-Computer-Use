@@ -144,7 +144,16 @@ func executeGUIClick(
             pairCount += 1
         }
         let state = eventType == .mouseMoved ? clickCount : pairCount
-        try post(eventType, point, button.button, state, flags)
+        do {
+            try post(eventType, point, button.button, state, flags)
+        } catch {
+            // postMouse throws only before posting. An up failure means the
+            // matching down succeeded. Release only that button and stop.
+            if eventType == button.up {
+                try? post(button.up, point, button.button, state, flags)
+            }
+            throw error
+        }
         if eventType == .mouseMoved {
             sleep(0.03)
         }

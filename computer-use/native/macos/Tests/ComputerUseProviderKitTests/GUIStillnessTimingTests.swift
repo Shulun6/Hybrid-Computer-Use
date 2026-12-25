@@ -134,7 +134,7 @@ func guiStillnessPropagatesInitialAndLaterCaptureFailures() {
     for failAt in [1, 3] {
         var now = 0.0
         var captures = 0
-        #expect(throws: ComputerUseError.self) {
+        let failureProof = #expect(throws: GUIStillnessError.self) {
             _ = try sampleGUIStillness(settleMS: 800, capture: { _ in
                 captures += 1
                 if captures == failAt {
@@ -144,6 +144,8 @@ func guiStillnessPropagatesInitialAndLaterCaptureFailures() {
             }, identical: { (lhs: Int, rhs: Int) in lhs == rhs },
             clock: { now }, sleep: { now += $0 })
         }
+        #expect(failureProof?.underlying is ComputerUseError)
+        #expect(failureProof?.diagnostics.attempts == captures)
         #expect(captures == failAt)
         #expect(now <= 0.2 + 1e-9)
     }
@@ -183,12 +185,14 @@ func guiStillnessLayoutChangeBreaksConsecutiveStabilityEvidence() throws {
 func guiStillnessRepeatedLayoutChangesDoNotExtendDeadline() {
     var now = 0.0
     var captures = 0
-    #expect(throws: DesktopCaptureLayoutChangedError.self) {
+    let failureProof = #expect(throws: GUIStillnessError.self) {
         _ = try sampleGUIStillness(settleMS: 250, capture: { _ -> Int in
             captures += 1
             throw DesktopCaptureLayoutChangedError()
         }, identical: ==, clock: { now }, sleep: { now += $0 })
     }
+    #expect(failureProof?.underlying is DesktopCaptureLayoutChangedError)
+    #expect(failureProof?.diagnostics.attempts == captures)
     #expect(captures == 4)
     #expect(abs(now - 0.25) < 1e-9)
 }
@@ -198,7 +202,7 @@ func guiStillnessDoesNotRetryZeroBudgetOrExpiredCapture() {
     for budget in [0, 200] {
         var now = 0.0
         var captures = 0
-        #expect(throws: DesktopCaptureLayoutChangedError.self) {
+        let failureProof = #expect(throws: GUIStillnessError.self) {
             _ = try sampleGUIStillness(settleMS: budget, capture: { _ -> Int in
                 captures += 1
                 if captures > 1 { now += 0.2 }
@@ -206,6 +210,8 @@ func guiStillnessDoesNotRetryZeroBudgetOrExpiredCapture() {
                 return 0
             }, identical: ==, clock: { now }, sleep: { now += $0 })
         }
+        #expect(failureProof?.underlying is DesktopCaptureLayoutChangedError)
+        #expect(failureProof?.diagnostics.attempts == captures)
         #expect(captures == (budget == 0 ? 1 : 2))
     }
 }
@@ -233,13 +239,15 @@ func guiStillnessDoesNotRetryMatchingErrorTextOrPermissionFailures() {
     ] {
         var now = 0.0
         var captures = 0
-        #expect(throws: ComputerUseError.self) {
+        let failureProof = #expect(throws: GUIStillnessError.self) {
             _ = try sampleGUIStillness(settleMS: 800, capture: { _ -> Int in
                 captures += 1
                 if captures == 1 { throw DesktopCaptureLayoutChangedError() }
                 throw failure
             }, identical: ==, clock: { now }, sleep: { now += $0 })
         }
+        #expect(failureProof?.underlying is ComputerUseError)
+        #expect(failureProof?.diagnostics.attempts == captures)
         #expect(captures == 2)
         #expect(abs(now - 0.1) < 1e-9)
     }

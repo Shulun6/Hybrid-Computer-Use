@@ -59,22 +59,24 @@ func guiClickSequenceStopsAtFirstPostingErrorWithoutTailReplay() {
     struct Failure: Error {}
     for failureIndex in 0..<5 {
         var attempts = 0
-        var posted = 0
+        var posted: [CGEventType] = []
         var waits = 0
         #expect(throws: Failure.self) {
             try executeGUIClick(
                 button: mouseButton("left"), clickCount: 2, point: .zero, flags: [],
-                post: { _, _, _, _, _ in
+                post: { type, _, _, _, _ in
                     let index = attempts
                     attempts += 1
                     if index == failureIndex { throw Failure() }
-                    posted += 1
+                    posted.append(type)
                 },
                 sleep: { _ in waits += 1 }
             )
         }
-        #expect(attempts == failureIndex + 1)
-        #expect(posted == failureIndex)
+        let sequence: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDown, .leftMouseUp]
+        let cleanup: [CGEventType] = sequence[failureIndex] == .leftMouseUp ? [.leftMouseUp] : []
+        #expect(attempts == failureIndex + 1 + cleanup.count)
+        #expect(posted == Array(sequence.prefix(failureIndex)) + cleanup)
         #expect(waits == (failureIndex == 0 ? 0 : 1))
     }
 }
