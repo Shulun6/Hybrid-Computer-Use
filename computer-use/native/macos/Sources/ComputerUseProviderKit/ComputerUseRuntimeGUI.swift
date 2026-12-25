@@ -47,7 +47,11 @@ extension ComputerUseRuntimeBridge {
         let expectedFrameID = string(operation["frame_id"])
         var emitted = false
         var inputActionsDispatched = 0
+        var completedInputActionTypes: [String] = []
         var previousActionType = ""
+        let requestedInputActions = actions.filter {
+            !["screenshot", "wait"].contains(string($0["type"]).lowercased())
+        }.count
 
         for (index, action) in actions.enumerated() {
             let type = string(action["type"]).lowercased()
@@ -139,12 +143,16 @@ extension ComputerUseRuntimeBridge {
             }
             emitted = true
             inputActionsDispatched += 1
+            completedInputActionTypes.append(type)
             previousActionType = type
         }
 
         return guiFinalObservationResult(
-            actionCount: actions.count, inputActionsDispatched: inputActionsDispatched,
-            emitted: emitted
+            actionCount: actions.count,
+            inputActionsDispatched: inputActionsDispatched,
+            emitted: emitted,
+            requestedInputActions: requestedInputActions,
+            completedInputActionTypes: completedInputActionTypes
         ) {
             try sampleGUIStillness(
                 settleMS: int(operation["settle_ms"]) ?? 0,
@@ -156,13 +164,17 @@ extension ComputerUseRuntimeBridge {
 }
 
 func guiFinalObservationResult(
-    actionCount: Int, inputActionsDispatched: Int, emitted: Bool,
+    actionCount: Int,
+    inputActionsDispatched: Int,
+    emitted: Bool,
+    requestedInputActions: Int? = nil,
+    completedInputActionTypes: [String] = [],
     capture: () throws -> GUIStillnessResult<DesktopVisualSample>
 ) -> [String: Any] {
         do {
             let observation = try capture()
             DesktopPublishedLayouts.shared.remember(observation.sample.snapshot)
-            return [
+            var result: [String: Any] = [
                 "ok": true,
                 "snapshot": observation.sample.snapshot,
                 "guiResult": [
@@ -178,17 +190,32 @@ func guiFinalObservationResult(
                 "input_events_emitted": emitted,
                 "desktop_state_mutated": emitted,
             ]
+            if let diag = observation.diagnostics {
+                result["observation_diagnostics"] = diag.wireDictionary
+            }
+            return result
         } catch {
-            let error = normalizedScreenCaptureError(error)
-            let message = (error as? LocalizedError)?.errorDescription
-                ?? String(describing: error)
+            let stillnessError = error as? GUIStillnessError
+            let underlying = stillnessError?.underlying ?? error
+            let normalized = normalizedScreenCaptureError(underlying)
+            let message = (normalized as? LocalizedError)?.errorDescription
+                ?? String(describing: normalized)
             let failureCode: String
-            if let computerError = error as? ComputerUseError,
+            if let computerError = normalized as? ComputerUseError,
                case .permissionDenied = computerError {
                 failureCode = "permission_denied"
             } else {
                 failureCode = "gui_snapshot_failed"
             }
+            let providerResetRequired = requiresProviderReset(normalized)
+            let expectedInputActions = requestedInputActions ?? inputActionsDispatched
+            // All requested input actions completed without throwing, so every
+            // sender-posted mouse button and keyboard key pair has been released.
+            let senderReleaseConfirmed =
+                emitted &&
+                inputActionsDispatched > 0 &&
+                inputActionsDispatched == expectedInputActions &&
+                completedInputActionTypes.count == inputActionsDispatched
             var failure = guiExecutionFailure(
                 error: "GUI final desktop observation failed: \(message)",
                 text: "GUI actions completed, but the required final full-desktop screenshot could not be captured.",
@@ -197,11 +224,34 @@ func guiFinalObservationResult(
                 failedActionIndex: actionCount,
                 inputActionsDispatched: inputActionsDispatched,
                 inputEventsEmitted: emitted,
-                partialInputPossible: emitted,
+                partialInputPossible: emitted && !senderReleaseConfirmed,
                 mutationUnknown: emitted,
                 snapshot: nil
             )
-            if requiresProviderReset(error) {
+            failure["underlyingFailureCode"] = failureCode
+            if senderReleaseConfirmed {
+                failure["control_schema_version"] = 2
+                failure["input_release"] = [
+                    "path": "global_hid",
+                    "scope": "sender_posted",
+                    "all_released": true,
+                    "actions_completed": inputActionsDispatched,
+                    "actions_requested": expectedInputActions,
+                    "action_types": completedInputActionTypes,
+                    "unreleased_buttons": [] as [String],
+                    "unreleased_keys": [] as [String],
+                ]
+                if failureCode != "permission_denied" && !providerResetRequired {
+                    failure["continuation"] = [
+                        "state": "verify_only",
+                        "retry_same_request": false,
+                    ]
+                }
+            }
+            if let diag = stillnessError?.diagnostics {
+                failure["observation_diagnostics"] = diag.wireDictionary
+            }
+            if providerResetRequired {
                 failure["providerResetRequired"] = true
             }
             return failure

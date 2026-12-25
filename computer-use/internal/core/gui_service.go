@@ -448,6 +448,27 @@ func prepareGUIEvidence(result ToolCallResult) ToolCallResult {
 	if full["observation_required"] == true {
 		public["observation_required"] = true
 	}
+	if version, ok := IntEvidence(full["control_schema_version"]); ok && version > 0 {
+		public["control_schema_version"] = version
+		for _, key := range []string{
+			"failure_phase",
+			"failure_code",
+			"underlying_failure_code",
+			"partial_input_possible",
+			"mutation_unknown",
+			"effect_unknown",
+			"input_events_emitted",
+			"input_release",
+			"continuation",
+			"observation_diagnostics",
+		} {
+			if value, present := full[key]; present {
+				public[key] = value
+			}
+		}
+	} else if diag, present := full["observation_diagnostics"]; present {
+		public["observation_diagnostics"] = diag
+	}
 	if zoom, ok := full["zoom"].(map[string]any); ok {
 		public["zoom"] = zoom
 	}
@@ -725,9 +746,61 @@ func guiObservationFailure(
 		if response.Failure.Code != "" {
 			payload["failure_code"] = response.Failure.Code
 		}
+		if response.Failure.UnderlyingCode != "" {
+			payload["underlying_failure_code"] = response.Failure.UnderlyingCode
+		}
 		if response.Failure.Phase != "" {
 			payload["failure_phase"] = response.Failure.Phase
 		}
+	}
+	if response.ControlSchemaVersion > 0 {
+		payload["control_schema_version"] = response.ControlSchemaVersion
+		payload["input_events_emitted"] = isTrue(guiResult.InputEventsEmitted)
+		payload["partial_input_possible"] = isTrue(guiResult.PartialInputPossible)
+		payload["mutation_unknown"] = isTrue(guiResult.MutationUnknown)
+		payload["effect_unknown"] = mayHaveMutated
+		if response.InputRelease != nil {
+			actionTypes := response.InputRelease.ActionTypes
+			if actionTypes == nil {
+				actionTypes = []string{}
+			}
+			unreleasedButtons := response.InputRelease.UnreleasedButtons
+			if unreleasedButtons == nil {
+				unreleasedButtons = []string{}
+			}
+			unreleasedKeys := response.InputRelease.UnreleasedKeys
+			if unreleasedKeys == nil {
+				unreleasedKeys = []string{}
+			}
+			payload["input_release"] = map[string]any{
+				"path":               response.InputRelease.Path,
+				"scope":              response.InputRelease.Scope,
+				"all_released":       response.InputRelease.AllReleased,
+				"actions_completed":  response.InputRelease.ActionsCompleted,
+				"actions_requested":  response.InputRelease.ActionsRequested,
+				"action_types":       actionTypes,
+				"unreleased_buttons": unreleasedButtons,
+				"unreleased_keys":    unreleasedKeys,
+			}
+		}
+		if response.Continuation != nil {
+			payload["continuation"] = map[string]any{
+				"state":              response.Continuation.State,
+				"retry_same_request": response.Continuation.RetrySameRequest,
+			}
+		}
+	}
+	if response.ObservationDiagnostics != nil {
+		diag := map[string]any{
+			"settle_budget_ms":      response.ObservationDiagnostics.SettleBudgetMS,
+			"attempts":              response.ObservationDiagnostics.Attempts,
+			"layout_change_retries": response.ObservationDiagnostics.LayoutChangeRetries,
+			"elapsed_ms":            response.ObservationDiagnostics.ElapsedMS,
+		}
+		if response.ObservationDiagnostics.LastErrorCode != "" {
+			diag["last_error_code"] = response.ObservationDiagnostics.LastErrorCode
+		}
+		payload["observation_diagnostics"] = diag
 	}
 	message := guiValidationErrorText(response)
 	if strings.TrimSpace(message) == "" {

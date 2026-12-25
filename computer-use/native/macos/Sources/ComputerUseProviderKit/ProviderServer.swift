@@ -330,6 +330,10 @@ public enum ProviderResponseBuilder {
             "resolved_element", "candidates", "candidate_count",
             "candidates_truncated",
             "external_desktop_transition",
+            "control_schema_version",
+            "input_release",
+            "continuation",
+            "observation_diagnostics",
         ] {
             if let value = runtime[key] {
                 result[key] = value
